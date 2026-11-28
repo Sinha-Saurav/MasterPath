@@ -1,13 +1,14 @@
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   FiSearch,
   FiBookOpen,
   FiArrowRight,
   FiCheckCircle,
 } from "react-icons/fi";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import api from "../services/api"; // Adjust this path to your Axios instance
+import api from "../services/api";
 
 function CourseCard({
   course,
@@ -37,29 +38,28 @@ function CourseCard({
         <div className="mt-4 flex items-center gap-2 text-xs text-secondary">
           <FiBookOpen size={15} />
           <span>
-            {course.topic_count}{" "}
-            {course.topic_count === 1 ? "topic" : "topics"}
+            {course.topic_count ?? 0}{" "}
+            {(course.topic_count ?? 0) === 1 ? "topic" : "topics"}
           </span>
         </div>
 
         <div className="mt-4 border-t border-border pt-4">
-          <p className="text-xs text-secondary">
-            Course Code
-          </p>
+          <p className="text-xs text-secondary">Course Code</p>
           <p className="mt-1 text-sm font-medium text-primary">
             {course.code}
           </p>
         </div>
 
         <button
+          type="button"
           onClick={() => onEnroll(course)}
           disabled={enrolled || enrolling}
           className={`mt-5 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-medium transition ${
             enrolled
               ? "cursor-default border border-border bg-app text-secondary"
               : enrolling
-              ? "cursor-wait bg-brand/70 text-white"
-              : "bg-brand text-white hover:opacity-90"
+                ? "cursor-wait bg-brand/70 text-white"
+                : "bg-brand text-white hover:opacity-90"
           }`}
         >
           {enrolled ? (
@@ -82,57 +82,95 @@ function CourseCard({
 }
 
 export default function ExploreCourses() {
-  const [courses, setCourses] = useState([]);
-  const [enrolledCourses, setEnrolledCourses] = useState([]);
+  const queryClient = useQueryClient();
+
   const [search, setSearch] = useState("");
-
-  const [loading, setLoading] = useState(true);
-  const [enrollingId, setEnrollingId] = useState(null);
-  const [error, setError] = useState("");
   const [enrollError, setEnrollError] = useState("");
-  const [retryCount, setRetryCount] = useState(0);
 
-  // Fetch available courses and enrolled courses
-  useEffect(() => {
-    let cancelled = false;
+  // Fetch the complete course catalog
+  const {
+    data: courses = [],
+    isLoading: coursesLoading,
+    isError: coursesError,
+    error: coursesErrorData,
+    refetch: refetchCourses,
+  } = useQuery({
+    queryKey: ["allCourses"],
+    queryFn: async () => {
+      const response = await api.get("/courses");
+      return response.data;
+    },
+  });
 
-    async function fetchCourses() {
-      try {
-        setLoading(true);
-        setError("");
+  // Shared enrolled courses query
+  const {
+    data: enrolledCourses = [],
+    isLoading: enrolledLoading,
+    isError: enrolledError,
+    error: enrolledErrorData,
+    refetch: refetchEnrolled,
+  } = useQuery({
+    queryKey: ["myCourses"],
+    queryFn: async () => {
+      const response = await api.get("/me/courses");
+      return response.data;
+    },
+  });
 
-        const [coursesResponse, enrolledResponse] =
-          await Promise.all([
-            api.get("/courses"),
-            api.get("/me/courses"),
-          ]);
+  // Enrollment mutation
+  const enrollMutation = useMutation({
+    mutationFn: async (course) => {
+      await api.post(`/courses/${course.id}/enroll`);
+      return course;
+    },
 
-        if (!cancelled) {
-          setCourses(coursesResponse.data);
-          setEnrolledCourses(enrolledResponse.data);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(
-            err.response?.data?.error?.message ||
-              "Failed to load courses. Please try again."
-          );
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
+    onMutate: async (course) => {
+      setEnrollError("");
+
+      await queryClient.cancelQueries({
+        queryKey: ["myCourses"],
+      });
+
+      const previousCourses = queryClient.getQueryData(["myCourses"]);
+
+      // Optimistically update the shared enrollment cache
+      queryClient.setQueryData(["myCourses"], (oldCourses = []) => {
+        const alreadyEnrolled = oldCourses.some(
+          (item) => String(item.id) === String(course.id)
+        );
+
+        return alreadyEnrolled
+          ? oldCourses
+          : [...oldCourses, course];
+      });
+
+      return { previousCourses };
+    },
+
+    onError: (err, course, context) => {
+      // Roll back the optimistic update
+      if (context?.previousCourses !== undefined) {
+        queryClient.setQueryData(
+          ["myCourses"],
+          context.previousCourses
+        );
       }
-    }
 
-    fetchCourses();
+      setEnrollError(
+        err.response?.data?.error?.message ||
+          `Failed to enroll in ${course.name}. Please try again.`
+      );
+    },
 
-    return () => {
-      cancelled = true;
-    };
-  }, [retryCount]);
+    onSettled: () => {
+      // Enrollment can affect dashboard information
+      queryClient.invalidateQueries({
+        queryKey: ["myDashboard"],
+      });
+    },
+  });
 
-  // Filter courses using name or course code
+  // Search catalog
   const filteredCourses = useMemo(() => {
     const searchValue = search.toLowerCase().trim();
 
@@ -144,42 +182,41 @@ export default function ExploreCourses() {
     });
   }, [courses, search]);
 
-  // Check whether a course is already enrolled
-  const isEnrolled = (courseId) => {
-    return enrolledCourses.some(
-      (course) => String(course.id) === String(courseId)
-    );
-  };
-
-  // Enroll in a course
-  const handleEnroll = async (course) => {
-    try {
-      setEnrollingId(course.id);
-      setEnrollError("");
-
-      await api.post(`/courses/${course.id}/enroll`);
-
-      setEnrolledCourses((prev) => {
-        const alreadyEnrolled = prev.some(
-          (item) => String(item.id) === String(course.id)
-        );
-
-        return alreadyEnrolled ? prev : [...prev, course];
-      });
-    } catch (err) {
-      setEnrollError(
-        err.response?.data?.error?.message ||
-          "Failed to enroll in this course. Please try again."
-      );
-    } finally {
-      setEnrollingId(null);
-    }
-  };
-
-  const totalTopics = courses.reduce(
-    (total, course) => total + (course.topic_count || 0),
-    0
+  // Create a set for efficient enrollment checks
+  const enrolledCourseIds = useMemo(
+    () => new Set(enrolledCourses.map((course) => String(course.id))),
+    [enrolledCourses]
   );
+
+  const isEnrolled = (courseId) =>
+    enrolledCourseIds.has(String(courseId));
+
+  const totalTopics = useMemo(
+    () =>
+      courses.reduce(
+        (total, course) => total + (course.topic_count || 0),
+        0
+      ),
+    [courses]
+  );
+
+  const loading = coursesLoading || enrolledLoading;
+  const error = coursesError || enrolledError;
+
+  async function handleRetry() {
+    await Promise.all([
+      refetchCourses(),
+      refetchEnrolled(),
+    ]);
+  }
+
+  function handleEnroll(course) {
+    if (enrollMutation.isPending || isEnrolled(course.id)) {
+      return;
+    }
+
+    enrollMutation.mutate(course);
+  }
 
   return (
     <div className="mx-auto max-w-7xl space-y-7 pb-10">
@@ -205,29 +242,23 @@ export default function ExploreCourses() {
       {/* Stats */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-border bg-surface p-4">
-          <p className="text-xs text-secondary">
-            Available Courses
-          </p>
+          <p className="text-xs text-secondary">Available Courses</p>
           <p className="mt-2 text-2xl font-bold text-primary">
-            {courses.length}
+            {loading ? "..." : courses.length}
           </p>
         </div>
 
         <div className="rounded-2xl border border-border bg-surface p-4">
-          <p className="text-xs text-secondary">
-            Total Topics
-          </p>
+          <p className="text-xs text-secondary">Total Topics</p>
           <p className="mt-2 text-2xl font-bold text-primary">
-            {totalTopics}
+            {loading ? "..." : totalTopics}
           </p>
         </div>
 
         <div className="col-span-2 rounded-2xl border border-border bg-surface p-4 sm:col-span-1">
-          <p className="text-xs text-secondary">
-            My Enrollments
-          </p>
+          <p className="text-xs text-secondary">My Enrollments</p>
           <p className="mt-2 text-2xl font-bold text-primary">
-            {enrolledCourses.length}
+            {loading ? "..." : enrolledCourses.length}
           </p>
         </div>
       </div>
@@ -242,7 +273,7 @@ export default function ExploreCourses() {
         <input
           type="text"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(event) => setSearch(event.target.value)}
           placeholder="Search courses by name or course code..."
           className="w-full rounded-xl border border-border bg-surface py-3 pl-11 pr-4 text-sm text-primary outline-none transition placeholder:text-secondary focus:border-brand"
         />
@@ -255,27 +286,42 @@ export default function ExploreCourses() {
             All Courses
           </h2>
 
-          <span className="text-sm text-secondary">
-            {filteredCourses.length} courses found
-          </span>
+          {!loading && !error && (
+            <span className="text-sm text-secondary">
+              {filteredCourses.length} courses found
+            </span>
+          )}
         </div>
 
+        {/* Enrollment error */}
         {enrollError && (
-          <p className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-600">
+          <p
+            role="alert"
+            className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-600"
+          >
             {enrollError}
           </p>
         )}
 
+        {/* Loading */}
         {loading ? (
           <div className="py-16 text-center text-sm text-secondary">
             Loading courses...
           </div>
         ) : error ? (
+          /* Fetch error */
           <div className="rounded-2xl border border-dashed border-border bg-surface px-6 py-16 text-center">
-            <p className="text-sm text-secondary">{error}</p>
+            <p className="text-sm text-secondary">
+              {coursesError
+                ? coursesErrorData?.response?.data?.error?.message ||
+                  "Failed to load the course catalog."
+                : enrolledErrorData?.response?.data?.error?.message ||
+                  "Failed to load your enrollments."}
+            </p>
 
             <button
-              onClick={() => setRetryCount((prev) => prev + 1)}
+              type="button"
+              onClick={handleRetry}
               className="mt-5 rounded-xl bg-brand px-4 py-2.5 text-sm font-medium text-white hover:opacity-90"
             >
               Try Again
@@ -288,12 +334,17 @@ export default function ExploreCourses() {
                 key={course.id}
                 course={course}
                 enrolled={isEnrolled(course.id)}
-                enrolling={enrollingId === course.id}
+                enrolling={
+                  enrollMutation.isPending &&
+                  String(enrollMutation.variables?.id) ===
+                    String(course.id)
+                }
                 onEnroll={handleEnroll}
               />
             ))}
           </div>
         ) : (
+          /* Empty search results */
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface px-6 py-16 text-center">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-soft text-brand">
               <FiSearch size={24} />
@@ -308,6 +359,7 @@ export default function ExploreCourses() {
             </p>
 
             <button
+              type="button"
               onClick={() => setSearch("")}
               className="mt-5 rounded-xl bg-brand-soft px-4 py-2.5 text-sm font-medium text-brand transition hover:opacity-80"
             >

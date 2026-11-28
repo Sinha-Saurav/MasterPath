@@ -1,5 +1,6 @@
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { useQuery, useQueries } from "@tanstack/react-query";
 import {
     FiBookOpen,
     FiChevronDown,
@@ -137,11 +138,10 @@ function CourseMasteryCard({
 }) {
     return (
         <div
-            className={`overflow-hidden rounded-card border bg-surface transition ${
-                expanded
-                    ? "border-brand/40 shadow-sm"
-                    : "border-border"
-            }`}
+            className={`overflow-hidden rounded-card border bg-surface transition ${expanded
+                ? "border-brand/40 shadow-sm"
+                : "border-border"
+                }`}
         >
             <div className="p-4 sm:p-5">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
@@ -356,18 +356,16 @@ function QuizBuilder({
                             onScopeChange("course");
                             onTopicChange("");
                         }}
-                        className={`flex items-center gap-3 rounded-xl border p-3 text-left transition ${
-                            scope === "course"
-                                ? "border-brand bg-brand-wash"
-                                : "border-border hover:border-brand/40"
-                        }`}
+                        className={`flex items-center gap-3 rounded-xl border p-3 text-left transition ${scope === "course"
+                            ? "border-brand bg-brand-wash"
+                            : "border-border hover:border-brand/40"
+                            }`}
                     >
                         <div
-                            className={`flex h-9 w-9 items-center justify-center rounded-lg ${
-                                scope === "course"
-                                    ? "bg-brand-soft text-brand"
-                                    : "bg-app text-muted"
-                            }`}
+                            className={`flex h-9 w-9 items-center justify-center rounded-lg ${scope === "course"
+                                ? "bg-brand-soft text-brand"
+                                : "bg-app text-muted"
+                                }`}
                         >
                             <FiBookOpen size={18} />
                         </div>
@@ -385,18 +383,16 @@ function QuizBuilder({
                     <button
                         type="button"
                         onClick={() => onScopeChange("topic")}
-                        className={`flex items-center gap-3 rounded-xl border p-3 text-left transition ${
-                            scope === "topic"
-                                ? "border-brand bg-brand-wash"
-                                : "border-border hover:border-brand/40"
-                        }`}
+                        className={`flex items-center gap-3 rounded-xl border p-3 text-left transition ${scope === "topic"
+                            ? "border-brand bg-brand-wash"
+                            : "border-border hover:border-brand/40"
+                            }`}
                     >
                         <div
-                            className={`flex h-9 w-9 items-center justify-center rounded-lg ${
-                                scope === "topic"
-                                    ? "bg-brand-soft text-brand"
-                                    : "bg-app text-muted"
-                            }`}
+                            className={`flex h-9 w-9 items-center justify-center rounded-lg ${scope === "topic"
+                                ? "bg-brand-soft text-brand"
+                                : "bg-app text-muted"
+                                }`}
                         >
                             <FiLayers size={18} />
                         </div>
@@ -479,11 +475,10 @@ function QuizBuilder({
                             type="button"
                             disabled={isGenerating}
                             onClick={() => onQuestionCountChange(count)}
-                            className={`rounded-xl border px-2 py-3 text-sm font-semibold transition disabled:opacity-50 ${
-                                questionCount === count
-                                    ? "border-brand bg-brand-wash text-brand"
-                                    : "border-border text-muted hover:border-brand/40"
-                            }`}
+                            className={`rounded-xl border px-2 py-3 text-sm font-semibold transition disabled:opacity-50 ${questionCount === count
+                                ? "border-brand bg-brand-wash text-brand"
+                                : "border-border text-muted hover:border-brand/40"
+                                }`}
                         >
                             {count === "custom" ? "Custom" : count}
                         </button>
@@ -579,25 +574,13 @@ function QuizBuilder({
 export default function Quizzes() {
     const navigate = useNavigate();
 
-    const [courses, setCourses] = useState([]);
-    const [summary, setSummary] = useState({
-        quizzesCompleted: 0,
-        averageScore: 0,
-        questionsAnswered: 0,
-    });
-
-    const [attemptHistory, setAttemptHistory] = useState([]);
-
-    const [loading, setLoading] = useState(true);
-    const [pageError, setPageError] = useState("");
-    const [generateError, setGenerateError] = useState("");
-    const [isGenerating, setIsGenerating] = useState(false);
-
     const [expandedCourse, setExpandedCourse] = useState(null);
 
     const [scope, setScope] = useState("course");
     const [selectedCourseId, setSelectedCourseId] = useState("");
     const [selectedTopicId, setSelectedTopicId] = useState("");
+    const [generateError, setGenerateError] = useState("");
+    const [isGenerating, setIsGenerating] = useState(false);
 
     const [questionCount, setQuestionCount] = useState("10");
     const [difficulty, setDifficulty] = useState("adaptive");
@@ -608,112 +591,114 @@ export default function Quizzes() {
     // FETCH REAL DASHBOARD AND MASTERY DATA
     // -----------------------------------------
 
-    useEffect(() => {
-        let active = true;
+    // -----------------------------------------
+    // FETCH DASHBOARD DATA (SHARED CACHE)
+    // -----------------------------------------
 
-        async function loadQuizPage() {
-            try {
-                setLoading(true);
-                setPageError("");
+    const dashboardQuery = useQuery({
+        queryKey: ["myDashboard"],
+        queryFn: async () => {
+            const { data } = await api.get("/me/dashboard");
+            return data;
+        },
+    });
 
-                const { data: dashboard } = await api.get("/me/dashboard");
+    const dashboard = dashboardQuery.data;
+    const courseMastery = dashboard?.course_mastery ?? [];
 
-                const courseMastery = dashboard.course_mastery ?? [];
+    // -----------------------------------------
+    // FETCH TOPIC MASTERY (CACHED PER COURSE)
+    // -----------------------------------------
 
-                // Fetch topic-level mastery for every enrolled course.
-                const masteryResponses = await Promise.all(
-                    courseMastery.map((course) =>
-                        api.get(`/me/courses/${course.course_id}/mastery`)
-                    )
+    const masteryQueries = useQueries({
+        queries: courseMastery.map((course) => ({
+            queryKey: ["courseMastery", course.course_id],
+            queryFn: async () => {
+                const { data } = await api.get(
+                    `/me/courses/${course.course_id}/mastery`
                 );
+                return data;
+            },
+        })),
+    });
 
-                if (!active) return;
+    // -----------------------------------------
+    // DERIVE COURSE DATA
+    // -----------------------------------------
 
-                const mappedCourses = courseMastery.map((course, index) => {
-                    const masteryData = masteryResponses[index].data;
-                    const topics = masteryData.topics ?? [];
+    const courses = courseMastery.map((course, index) => {
+        const masteryData = masteryQueries[index]?.data;
+        const topics = masteryData?.topics ?? [];
 
-                    return {
-                        id: String(course.course_id),
-                        code: course.course_code,
-                        name: course.course_name,
-                        icon: course.course_code || "CS",
-                        color: getCourseColor(index),
-                        mastery: formatMastery(course.mastery_score),
-                        totalTopics: course.total_topics,
-                        topics: topics.map((topic) => ({
-                            id: String(topic.topic_id),
-                            name: topic.topic_name,
-                            unit: topic.unit,
-                            mastery: formatMastery(topic.mastery_score),
-                            assessed: topic.assessed,
-                        })),
-                    };
-                });
-
-                const courseById = new Map(
-                    mappedCourses.map((course) => [course.id, course])
-                );
-
-                const recentQuizzes = (dashboard.recent_quizzes ?? []).map(
-                    (quiz) => {
-                        const course = courseById.get(String(quiz.course_id));
-
-                        const topic = course?.topics.find(
-                            (item) => item.id === String(quiz.topic_id)
-                        );
-
-                        return {
-                            id: quiz.quiz_id,
-                            quizId: quiz.quiz_id,
-                            title: topic
-                                ? `${topic.name} quiz`
-                                : "Course-wide quiz",
-                            course: course?.name ?? "Course",
-                            topic: topic?.name ?? "Entire course",
-                            score: quiz.percentage,
-                            correct: quiz.correct_answers,
-                            total: quiz.total_questions,
-                            completedAt: quiz.finished_at,
-                        };
-                    }
-                );
-
-                setCourses(mappedCourses);
-                setAttemptHistory(recentQuizzes);
-
-                setSummary({
-                    quizzesCompleted: dashboard.summary?.quizzes_completed ?? 0,
-                    averageScore: dashboard.summary?.average_score ?? 0,
-                    questionsAnswered: dashboard.summary?.questions_answered ?? 0,
-                });
-
-                setSelectedCourseId((current) => {
-                    const stillExists = mappedCourses.some(
-                        (course) => course.id === current
-                    );
-
-                    return stillExists
-                        ? current
-                        : mappedCourses[0]?.id ?? "";
-                });
-            } catch (error) {
-                if (active) {
-                    setPageError(getErrorMessage(error));
-                }
-            } finally {
-                if (active) {
-                    setLoading(false);
-                }
-            }
-        }
-
-        loadQuizPage();
-
-        return () => {
-            active = false;
+        return {
+            id: String(course.course_id),
+            code: course.course_code,
+            name: course.course_name,
+            icon: course.course_code || "CS",
+            color: getCourseColor(index),
+            mastery: formatMastery(course.mastery_score),
+            totalTopics: course.total_topics,
+            topics: topics.map((topic) => ({
+                id: String(topic.topic_id),
+                name: topic.topic_name,
+                unit: topic.unit,
+                mastery: formatMastery(topic.mastery_score),
+                assessed: topic.assessed,
+            })),
         };
-    }, []);
+    });
+
+    // -----------------------------------------
+    // DERIVE SUMMARY AND ATTEMPT HISTORY
+    // -----------------------------------------
+
+    const summary = {
+        quizzesCompleted: dashboard?.summary?.quizzes_completed ?? 0,
+        averageScore: dashboard?.summary?.average_score ?? 0,
+        questionsAnswered: dashboard?.summary?.questions_answered ?? 0,
+    };
+
+    const courseById = new Map(
+        courses.map((course) => [course.id, course])
+    );
+
+    const attemptHistory = (dashboard?.recent_quizzes ?? []).map((quiz) => {
+        const course = courseById.get(String(quiz.course_id));
+
+        const topic = course?.topics.find(
+            (item) => item.id === String(quiz.topic_id)
+        );
+
+        return {
+            id: quiz.quiz_id,
+            quizId: quiz.quiz_id,
+            title: topic ? `${topic.name} quiz` : "Course-wide quiz",
+            course: course?.name ?? "Course",
+            topic: topic?.name ?? "Entire course",
+            score: quiz.percentage,
+            correct: quiz.correct_answers,
+            total: quiz.total_questions,
+            completedAt: quiz.finished_at,
+        };
+    });
+
+    // -----------------------------------------
+    // LOADING AND ERROR STATES
+    // -----------------------------------------
+
+    const loading =
+        dashboardQuery.isLoading ||
+        masteryQueries.some((query) => query.isLoading);
+
+    const pageError =
+        dashboardQuery.error ||
+        masteryQueries.find((query) => query.error)?.error;
+
+    const selectedCourseIdForBuilder = courses.some(
+        (course) => course.id === selectedCourseId
+    )
+        ? selectedCourseId
+        : courses[0]?.id ?? "";
 
     // -----------------------------------------
     // SEARCH
@@ -861,10 +846,15 @@ export default function Quizzes() {
                         role="alert"
                         className="flex items-start justify-between gap-3 rounded-xl border border-error/20 bg-error/10 p-4"
                     >
-                        <p className="text-sm text-error">{pageError}</p>
+                        <p className="text-sm text-error">
+                            {getErrorMessage(pageError)}
+                        </p>
 
                         <button
-                            onClick={() => window.location.reload()}
+                            onClick={() => {
+                                dashboardQuery.refetch();
+                                masteryQueries.forEach((query) => query.refetch());
+                            }}
                             className="shrink-0 text-sm font-semibold text-error underline"
                         >
                             Retry
@@ -965,7 +955,7 @@ export default function Quizzes() {
                 {/* Quiz builder */}
                 <QuizBuilder
                     courses={courses}
-                    selectedCourseId={selectedCourseId}
+                    selectedCourseId={selectedCourseIdForBuilder}
                     selectedTopicId={selectedTopicId}
                     scope={scope}
                     questionCount={questionCount}

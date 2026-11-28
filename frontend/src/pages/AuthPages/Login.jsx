@@ -1,15 +1,21 @@
 
 import { useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, useLocation, Link } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { FiMail, FiLock } from "react-icons/fi";
+
 import api from "../../services/api";
 
-import { AuthLayout } from "../../components/AuthComponents";
-import { FormField } from "../../components/AuthComponents";
-import { PrimaryButton } from "../../components/AuthComponents";
+import {
+  AuthLayout,
+  FormField,
+  PrimaryButton,
+} from "../../components/AuthComponents";
 
 export function Login() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const queryClient = useQueryClient();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -23,14 +29,23 @@ export function Login() {
     setLoading(true);
 
     try {
-      const response = await api.post("/auth/login", {
+      await api.post("/auth/login", {
         email,
         password,
       });
 
-      if (response.status === 200) {
-        navigate("/dashboard", { replace: true });
-      }
+      // Clear cached data so information from an earlier session
+      // cannot appear for the newly logged-in student.
+      queryClient.clear();
+
+      // Return to the originally requested page, if there is one.
+      const from = location.state?.from;
+
+      const destination = from
+        ? `${from.pathname || "/dashboard"}${from.search || ""}${from.hash || ""}`
+        : "/dashboard";
+
+      navigate(destination, { replace: true });
     } catch (err) {
       const message =
         err.response?.data?.error?.message ||

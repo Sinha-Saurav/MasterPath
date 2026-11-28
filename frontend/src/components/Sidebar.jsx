@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import api from "../services/api";
 import {
   FiActivity,
@@ -60,6 +61,8 @@ export default function Sidebar({ mobileOpen, onClose }) {
   const [logoutError, setLogoutError] = useState("");
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
+  const queryClient = useQueryClient();
+
   const handleLogout = async () => {
     if (loggingOut) return;
 
@@ -68,6 +71,8 @@ export default function Sidebar({ mobileOpen, onClose }) {
 
     try {
       await api.post("/auth/logout");
+
+      queryClient.clear();
 
         setShowLogoutConfirm(false);
       onClose?.();

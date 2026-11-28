@@ -1,5 +1,6 @@
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   FiSearch,
   FiRefreshCw,
@@ -13,50 +14,70 @@ import CourseCard from "../components/courses/CourseCard";
 
 export default function Courses() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
-  const [courses, setCourses] = useState([]);
   const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
-
-  const [deEnrollingId, setDeEnrollingId] = useState(null);
   const [deEnrollError, setDeEnrollError] = useState("");
 
-  // Fetch only the logged-in student's enrolled courses
-  useEffect(() => {
-    let isMounted = true;
+  // Shared enrolled courses query
+  const {
+    data: courses = [],
+    isLoading,
+    isError,
+    error,
+    refetch,
+    isFetching,
+  } = useQuery({
+    queryKey: ["myCourses"],
+    queryFn: async () => {
+      const response = await api.get("/me/courses");
+      return response.data;
+    },
+  });
 
-    async function fetchMyCourses() {
-      try {
-        setLoading(true);
-        setError("");
+  // De-enrollment mutation
+  const deEnrollMutation = useMutation({
+    mutationFn: async (course) => {
+      await api.delete(`/courses/${course.id}/enroll`);
+      return course.id;
+    },
 
-        const response = await api.get("/me/courses");
+    onMutate: async (course) => {
+      setDeEnrollError("");
 
-        if (isMounted) {
-          setCourses(response.data);
-        }
-      } catch (err) {
-        if (isMounted) {
-          setError(
-            err.response?.data?.error?.message ||
-              "Unable to load your courses. Please try again."
-          );
-        }
-      } finally {
-        if (isMounted) {
-          setLoading(false);
-        }
+      await queryClient.cancelQueries({
+        queryKey: ["myCourses"],
+      });
+
+      const previousCourses = queryClient.getQueryData(["myCourses"]);
+
+      queryClient.setQueryData(["myCourses"], (oldCourses = []) =>
+        oldCourses.filter((item) => item.id !== course.id)
+      );
+
+      return { previousCourses };
+    },
+
+    onError: (err, course, context) => {
+      if (context?.previousCourses) {
+        queryClient.setQueryData(
+          ["myCourses"],
+          context.previousCourses
+        );
       }
-    }
 
-    fetchMyCourses();
+      setDeEnrollError(
+        err.response?.data?.error?.message ||
+          `Unable to de-enroll from ${course.name}. Please try again.`
+      );
+    },
 
-    return () => {
-      isMounted = false;
-    };
-  }, [retry]);
+    onSettled: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["myDashboard"],
+      });
+    },
+  });
 
   // Search enrolled courses
   const visibleCourses = useMemo(() => {
@@ -74,32 +95,14 @@ export default function Courses() {
     navigate(`/courses/${course.id}`);
   }
 
-  // De-enroll from a course
   async function handleDeEnroll(course) {
     const confirmed = window.confirm(
       `Are you sure you want to de-enroll from "${course.name}"?\n\nYou will no longer see this course in your enrolled courses.`
     );
 
-    if (!confirmed) return;
+    if (!confirmed || deEnrollMutation.isPending) return;
 
-    try {
-      setDeEnrollingId(course.id);
-      setDeEnrollError("");
-
-      await api.delete(`/courses/${course.id}/enroll`);
-
-      // Remove the course from the current list
-      setCourses((previousCourses) =>
-        previousCourses.filter((item) => item.id !== course.id)
-      );
-    } catch (err) {
-      setDeEnrollError(
-        err.response?.data?.error?.message ||
-          `Unable to de-enroll from ${course.name}. Please try again.`
-      );
-    } finally {
-      setDeEnrollingId(null);
-    }
+    deEnrollMutation.mutate(course);
   }
 
   return (
@@ -131,7 +134,7 @@ export default function Courses() {
           Your enrolled courses
         </h2>
 
-        {!loading && !error && (
+        {!isLoading && !isError && (
           <p className="mt-1 text-xs text-muted">
             {visibleCourses.length}{" "}
             {visibleCourses.length === 1 ? "course" : "courses"} found
@@ -151,7 +154,7 @@ export default function Courses() {
       )}
 
       {/* Loading */}
-      {loading && (
+      {isLoading && (
         <div className="flex min-h-64 items-center justify-center rounded-panel border border-border bg-surface">
           <div className="flex items-center gap-3 text-sm text-muted">
             <FiRefreshCw className="animate-spin" size={18} />
@@ -161,7 +164,7 @@ export default function Courses() {
       )}
 
       {/* Fetch error */}
-      {!loading && error && (
+      {isError && (
         <div className="flex min-h-64 flex-col items-center justify-center rounded-panel border border-border bg-surface px-6 py-10 text-center">
           <FiAlertCircle size={28} className="text-danger" />
 
@@ -169,20 +172,24 @@ export default function Courses() {
             Couldn't load your courses
           </h3>
 
-          <p className="mt-2 text-sm text-muted">{error}</p>
+          <p className="mt-2 text-sm text-muted">
+            {error?.response?.data?.error?.message ||
+              "Unable to load your courses. Please try again."}
+          </p>
 
           <button
             type="button"
-            onClick={() => setRetry((value) => value + 1)}
-            className="mt-4 rounded-xl bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-hover"
+            onClick={() => refetch()}
+            disabled={isFetching}
+            className="mt-4 rounded-xl bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-hover disabled:opacity-60"
           >
-            Try again
+            {isFetching ? "Retrying..." : "Try again"}
           </button>
         </div>
       )}
 
       {/* Courses */}
-      {!loading && !error && (
+      {!isLoading && !isError && (
         <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 2xl:grid-cols-3">
           {visibleCourses.length > 0 ? (
             visibleCourses.map((course) => (
@@ -191,7 +198,10 @@ export default function Courses() {
                 course={course}
                 onContinue={openCourse}
                 onDeEnroll={handleDeEnroll}
-                isDeEnrolling={deEnrollingId === course.id}
+                isDeEnrolling={
+                  deEnrollMutation.isPending &&
+                  deEnrollMutation.variables?.id === course.id
+                }
               />
             ))
           ) : (
@@ -208,7 +218,15 @@ export default function Courses() {
                   : "Try searching with a different course name or code."}
               </p>
 
-              {courses.length > 0 && (
+              {courses.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => navigate("/courses/explore")}
+                  className="mt-4 rounded-xl bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-hover"
+                >
+                  Explore courses
+                </button>
+              ) : (
                 <button
                   type="button"
                   onClick={() => setSearch("")}

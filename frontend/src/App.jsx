@@ -1,6 +1,8 @@
-
 import { Navigate, Route, Routes } from "react-router-dom";
+
 import AppLayout from "./components/AppLayout";
+import ProtectedRoute from "./components/ProtectedRoute";
+
 import Dashboard from "./pages/Dashboard";
 import Courses from "./pages/Courses";
 import CourseDetails from "./pages/CourseDetails";
@@ -19,11 +21,10 @@ import { VerifyEmail } from "./pages/AuthPages/VerifyEmail";
 import { ForgotPassword } from "./pages/AuthPages/ForgotPassword";
 import { ResetPasswordConfirm } from "./pages/AuthPages/ResetPasswordConfirm";
 
-
-
 export default function App() {
   return (
     <Routes>
+      {/* Public routes */}
       <Route path="/login" element={<Login />} />
       <Route path="/signup" element={<Signup />} />
       <Route path="/verify-email" element={<VerifyEmail />} />
@@ -33,24 +34,37 @@ export default function App() {
         element={<ResetPasswordConfirm />}
       />
 
-      <Route element={<AppLayout />}>
-        <Route path="/dashboard" element={<Dashboard />} />
-        <Route path="/courses" element={<Courses />} />
-        <Route path="/courses/explore" element={<ExploreCourses />} />
-        <Route path="/courses/:courseId" element={<CourseDetails />} />
-        <Route
-          path="/courses/:courseId/topics/:topicId/learn"
-          element={<TopicWorkspace />}
-        />
-        <Route path="/ai-tutor" element={<AITutor />} />
-        <Route path="/quizzes" element={<Quizzes />} />
-        <Route path="/quizzes/:quizId/attempt" element={<QuizAttempt />} />
-        <Route path="/quizzes/:quizId/results" element={<QuizResults />} />
-        <Route path="/progress" element={<Progress />} />
-        <Route path="/settings" element={<Profile />} />
+      {/* Protected routes */}
+      <Route element={<ProtectedRoute />}>
+        <Route element={<AppLayout />}>
+          <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/courses" element={<Courses />} />
+          <Route path="/courses/explore" element={<ExploreCourses />} />
+          <Route path="/courses/:courseId" element={<CourseDetails />} />
+          <Route
+            path="/courses/:courseId/topics/:topicId/learn"
+            element={<TopicWorkspace />}
+          />
+          <Route path="/ai-tutor" element={<AITutor />} />
+          <Route path="/quizzes" element={<Quizzes />} />
+          <Route path="/quizzes/:quizId/attempt" element={<QuizAttempt />} />
+          <Route path="/quizzes/:quizId/results" element={<QuizResults />} />
+          <Route path="/progress" element={<Progress />} />
+          <Route path="/settings" element={<Profile />} />
+        </Route>
       </Route>
 
-      <Route path="/" element={<Navigate to="/dashboard" replace />} />
+      {/* Default route */}
+      <Route
+        path="/"
+        element={<Navigate to="/dashboard" replace />}
+      />
+
+      {/* Unknown routes */}
+      <Route
+        path="*"
+        element={<Navigate to="/" replace />}
+      />
     </Routes>
   );
 }
