@@ -56,3 +56,16 @@ if (
     or RETRY_BASE_SECONDS <= 0
 ):
     raise RuntimeError("Invalid Gemini embedding configuration.")
+
+
+GEMINI_GENERATION_MODEL = os.getenv(
+    "GEMINI_GENERATION_MODEL",
+    "gemini-3.1-flash-lite"
+)
+
+GEMINI_GENERATION_MAX_TOKENS = int(
+    os.getenv("GEMINI_GENERATION_MAX_TOKENS", "1024")
+)
+
+if GEMINI_GENERATION_MAX_TOKENS < 1:
+    raise RuntimeError("Invalid Gemini generation configuration.")

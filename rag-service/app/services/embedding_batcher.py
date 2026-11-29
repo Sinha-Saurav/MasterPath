@@ -2,6 +2,8 @@
 import logging
 import math
 import time
+import threading
+from collections import deque
 
 from app.config import (
     EMBEDDING_BATCH_SIZE,
@@ -18,78 +20,154 @@ from app.services.embedding_service import (
 
 logger = logging.getLogger(__name__)
 
+WINDOW_SECONDS = 60
+
 
 def estimate_tokens(text: str) -> int:
     """
-    Conservative approximation, not an exact tokenizer.
-    We will add stricter token validation separately.
+    Conservative token estimate.
+
+    This is an approximation, not Gemini's exact tokenizer.
+    A safety margin is applied to reduce underestimation.
     """
     word_estimate = len(text.split()) * 2
     character_estimate = math.ceil(len(text) / 3)
 
-    return max(word_estimate, character_estimate, 1)
+    estimate = max(word_estimate, character_estimate, 1)
+
+    return math.ceil(estimate * 1.2)
 
 
 class EmbeddingRateLimiter:
+    """
+    Rolling-window limiter for requests and estimated tokens.
+
+    A reservation is made before every API attempt, including retries.
+    Shared across ingestion calls within this Python process.
+    """
 
     def __init__(self):
-        self.last_request_time = None
+        self.requests = deque()
+        self.lock = threading.Lock()
 
     def wait(self, estimated_batch_tokens: int):
+        if estimated_batch_tokens > MAX_TOKENS_PER_MINUTE:
+            raise ValueError(
+                "A single embedding batch exceeds the configured "
+                "token budget. Reduce batch size."
+            )
 
-        rpm_interval = 60 / MAX_REQUESTS_PER_MINUTE
+        while True:
+            wait_seconds = 0
 
-        tpm_interval = (
-            estimated_batch_tokens * 60
-            / MAX_TOKENS_PER_MINUTE
-        )
+            with self.lock:
+                now = time.monotonic()
 
-        required_interval = max(
-            rpm_interval,
-            tpm_interval
-        )
+                # Remove requests outside the rolling 60-second window.
+                while (
+                    self.requests
+                    and now - self.requests[0][0] >= WINDOW_SECONDS
+                ):
+                    self.requests.popleft()
 
-        now = time.monotonic()
+                current_requests = len(self.requests)
 
-        if self.last_request_time is not None:
-
-            elapsed = now - self.last_request_time
-
-            remaining = required_interval - elapsed
-
-            if remaining > 0:
-                logger.info(
-                    "Rate limiter sleeping for %.2f seconds",
-                    remaining
+                current_tokens = sum(
+                    tokens for _, tokens in self.requests
                 )
-                time.sleep(remaining)
 
-        self.last_request_time = time.monotonic()
+                # Check request-per-minute capacity.
+                if current_requests >= MAX_REQUESTS_PER_MINUTE:
+                    oldest_timestamp = self.requests[0][0]
+
+                    request_wait = (
+                        oldest_timestamp + WINDOW_SECONDS - now
+                    )
+                else:
+                    request_wait = 0
+
+                # Check token-per-minute capacity.
+                token_wait = 0
+
+                if (
+                    current_tokens + estimated_batch_tokens
+                    > MAX_TOKENS_PER_MINUTE
+                ):
+                    tokens_to_free = (
+                        current_tokens
+                        + estimated_batch_tokens
+                        - MAX_TOKENS_PER_MINUTE
+                    )
+
+                    freed_tokens = 0
+
+                    for timestamp, tokens in self.requests:
+                        freed_tokens += tokens
+
+                        if freed_tokens >= tokens_to_free:
+                            token_wait = (
+                                timestamp + WINDOW_SECONDS - now
+                            )
+                            break
+
+                wait_seconds = max(
+                    request_wait,
+                    token_wait,
+                )
+
+                if wait_seconds <= 0:
+                    # Reserve quota before making the API request.
+                    self.requests.append(
+                        (now, estimated_batch_tokens)
+                    )
+
+                    return
+
+            logger.info(
+                "Embedding rate limiter sleeping for %.2f seconds.",
+                wait_seconds,
+            )
+
+            time.sleep(max(wait_seconds, 0.05))
 
 
-def generate_batch_with_retry(texts, document_title):
+# One shared limiter for this Python process.
+rate_limiter = EmbeddingRateLimiter()
 
+
+def generate_batch_with_retry(
+    texts,
+    document_title,
+    estimated_tokens,
+):
     for attempt in range(MAX_EMBEDDING_RETRIES + 1):
 
         try:
+            # Every API attempt must pass through the limiter.
+            rate_limiter.wait(estimated_tokens)
+
             return generate_embeddings(
                 texts=texts,
-                document_title=document_title
+                document_title=document_title,
             )
 
         except Exception as error:
-
             status_code = getattr(
                 error,
                 "status_code",
-                None
+                None,
             )
 
-            # Retry rate limits, server errors and
-            # network errors without an HTTP status.
             retryable = (
                 status_code is None
-                or status_code in (408, 429, 500, 502, 503, 504)
+                or status_code in (
+                    408,
+                    429,
+                    500,
+                    502,
+                    503,
+                    504,
+                )
             )
 
             if not retryable:
@@ -101,9 +179,7 @@ def generate_batch_with_retry(texts, document_title):
                 )
                 raise
 
-            wait_seconds = (
-                RETRY_BASE_SECONDS * (2 ** attempt)
-            )
+            wait_seconds = RETRY_BASE_SECONDS * (2 ** attempt)
 
             logger.warning(
                 "Embedding request failed (status=%s). "
@@ -111,7 +187,7 @@ def generate_batch_with_retry(texts, document_title):
                 status_code,
                 wait_seconds,
                 attempt + 1,
-                MAX_EMBEDDING_RETRIES
+                MAX_EMBEDDING_RETRIES,
             )
 
             time.sleep(wait_seconds)
@@ -121,12 +197,10 @@ def iter_embedding_batches(chunks, document_title):
     """
     Generate embeddings batch by batch.
 
-    Yields a list of enriched chunks after each
-    successful Gemini request. This allows the caller
-    to save each batch to Supabase immediately.
+    Each successful batch is yielded immediately so the
+    ingestion service can persist it before processing
+    the next batch.
     """
-
-    rate_limiter = EmbeddingRateLimiter()
 
     for start in range(0, len(chunks), EMBEDDING_BATCH_SIZE):
 
@@ -144,18 +218,16 @@ def iter_embedding_batches(chunks, document_title):
             for text in texts
         )
 
-        if estimated_tokens > MAX_TOKENS_PER_MINUTE:
-            raise ValueError(
-                "A single embedding batch exceeds the "
-                "configured token budget. Reduce batch size."
-            )
-
-        rate_limiter.wait(estimated_tokens)
-
         embeddings = generate_batch_with_retry(
             texts=texts,
-            document_title=document_title
+            document_title=document_title,
+            estimated_tokens=estimated_tokens,
         )
+
+        if len(embeddings) != len(batch):
+            raise RuntimeError(
+                "Embedding count does not match batch size."
+            )
 
         results = []
 
@@ -168,12 +240,12 @@ def iter_embedding_batches(chunks, document_title):
 
             results.append({
                 **chunk,
-                "embedding": embedding
+                "embedding": embedding,
             })
 
         logger.info(
             "Successfully embedded %s chunks.",
-            len(results)
+            len(results),
         )
 
         yield results

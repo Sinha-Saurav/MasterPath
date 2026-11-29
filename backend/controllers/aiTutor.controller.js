@@ -1,4 +1,3 @@
-
 import { supabase } from "../config/supabase.js";
 import { buildCourseMastery } from "./me.controller.js";
 import { queryRag } from "../services/rag.service.js";
@@ -17,7 +16,12 @@ function getLearningLevel(score) {
 export async function askAITutor(req, res, next) {
   try {
     const studentId = req.user.id;
-    const { question, context = {} } = req.body ?? {};
+
+    const {
+      question,
+      context = {},
+      conversation_history = [],
+    } = req.body ?? {};
 
     // 1. Validate question.
     if (
@@ -55,6 +59,27 @@ export async function askAITutor(req, res, next) {
       });
     }
 
+    // 3. Validate conversation history.
+    if (!Array.isArray(conversation_history)) {
+      return res.status(400).json({
+        error: {
+          code: "INVALID_HISTORY",
+          message: "Conversation history must be an array.",
+        },
+      });
+    }
+
+    const validHistory = conversation_history
+      .filter(
+        (message) =>
+          message &&
+          typeof message === "object" &&
+          ["user", "assistant"].includes(message.role) &&
+          typeof message.content === "string" &&
+          message.content.trim().length > 0
+      )
+      .slice(-6);
+
     const courseId = context.course_id ?? null;
     const topicId = context.topic_id ?? null;
 
@@ -88,25 +113,22 @@ export async function askAITutor(req, res, next) {
       });
     }
 
-    // 3. General question: no course or topic selected.
+    // 4. General questions are not supported by the
+    // current course-specific retrieval RPC.
     if (courseId === null) {
-      const ragResponse = await queryRag({
-        studentId,
-        courseId: null,
-        topicId: null,
-        question: question.trim(),
-        topK: 5,
-        learnerContext: null,
+      return res.status(400).json({
+        error: {
+          code: "COURSE_REQUIRED",
+          message: "Please select a course before asking the AI Tutor.",
+        },
       });
-
-      return res.status(200).json(ragResponse);
     }
 
     const numericCourseId = Number(courseId);
     const numericTopicId =
       topicId === null ? null : Number(topicId);
 
-    // 4. Verify course exists and student is enrolled.
+    // 5. Verify course exists and student is enrolled.
     const [
       { data: course, error: courseError },
       { data: enrollment, error: enrollmentError },
@@ -150,7 +172,7 @@ export async function askAITutor(req, res, next) {
       throw new Error("RAG course ID is not configured.");
     }
 
-    // 5. Get course-level mastery.
+    // 6. Get course-level mastery.
     const courseMasteryList = await buildCourseMastery(studentId);
 
     const selectedCourseMastery = courseMasteryList.find(
@@ -160,7 +182,7 @@ export async function askAITutor(req, res, next) {
     const courseMastery =
       selectedCourseMastery?.mastery_score ?? null;
 
-    // 6. Get topic-level mastery if a topic is selected.
+    // 7. Get topic-level mastery if a topic is selected.
     let topicMastery = null;
 
     if (numericTopicId !== null) {
@@ -196,8 +218,7 @@ export async function askAITutor(req, res, next) {
         : null;
     }
 
-    // 7. Determine the learning level.
-    // Prefer topic mastery when assessed; otherwise use course mastery.
+    // 8. Determine learning level.
     const relevantMastery =
       topicMastery ?? courseMastery;
 
@@ -207,14 +228,13 @@ export async function askAITutor(req, res, next) {
       learning_level: getLearningLevel(relevantMastery),
     };
 
-    // 8. Send request to RAG.
+    // 9. Call the new FastAPI RAG service.
     const ragResponse = await queryRag({
       studentId,
-      courseId: course.rag_course_id,
-      topicId: numericTopicId,
+      courseId: courseId,
       question: question.trim(),
-      topK: 5,
       learnerContext,
+      conversationHistory: validHistory,
     });
 
     return res.status(200).json(ragResponse);

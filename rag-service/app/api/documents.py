@@ -20,6 +20,7 @@ from app.services.document_service import (
 )
 from app.services.ingestion_service import ingest_document
 from app.services.document_service import delete_student_document
+from app.services.document_service import delete_global_document
 
 
 logger = logging.getLogger(__name__)
@@ -347,4 +348,41 @@ async def retry_student_document_endpoint(
         raise HTTPException(
             status_code=500,
             detail="Document ingestion retry failed. Check the document status.",
+        )
+
+
+@router.delete("/global/{document_id}")
+async def delete_global_document_endpoint(
+    document_id: str,
+    _: bool = Depends(verify_internal_api_key),
+):
+    try:
+        deleted = await run_in_threadpool(
+            delete_global_document,
+            document_id,
+        )
+
+        if not deleted:
+            raise HTTPException(
+                status_code=404,
+                detail="Global document not found.",
+            )
+
+        return {
+            "success": True,
+            "message": "Global document deleted successfully.",
+        }
+
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+    except HTTPException:
+        raise
+
+    except Exception:
+        logger.exception("Failed to delete global document.")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Could not delete global document.",
         )

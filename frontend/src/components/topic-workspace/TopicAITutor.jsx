@@ -2,12 +2,16 @@
 import { useState } from "react";
 import {
   FiArrowUp,
-  FiCheck,
   FiMessageCircle,
   FiPlus,
+  FiFileText,
+  FiCopy,
+  FiCheck,
 } from "react-icons/fi";
 import { RiRobot3Fill } from "react-icons/ri";
 import { HiMiniSparkles } from "react-icons/hi2";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 const suggestedPrompts = [
   "Explain this concept simply",
@@ -16,18 +20,172 @@ const suggestedPrompts = [
   "Generate practice questions",
 ];
 
+function getErrorMessage(error) {
+  return (
+    error.response?.data?.error?.message ||
+    error.response?.data?.detail ||
+    error.response?.data?.message ||
+    error.message ||
+    "Sorry, I couldn't process that request. Please try again."
+  );
+}
+
+function MessageContent({ message }) {
+  const [copied, setCopied] = useState(false);
+
+  async function copyMessage() {
+    try {
+      await navigator.clipboard.writeText(message.content);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  return (
+    <div className="min-w-0">
+      <div className="text-sm leading-6 text-foreground">
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={{
+            h1: ({ children }) => (
+              <h1 className="mb-2 mt-4 text-lg font-bold">{children}</h1>
+            ),
+            h2: ({ children }) => (
+              <h2 className="mb-2 mt-4 text-base font-semibold">{children}</h2>
+            ),
+            h3: ({ children }) => (
+              <h3 className="mb-2 mt-3 text-sm font-semibold">{children}</h3>
+            ),
+            p: ({ children }) => (
+              <p className="mb-2 last:mb-0">{children}</p>
+            ),
+            ul: ({ children }) => (
+              <ul className="mb-2 list-disc space-y-1 pl-5">{children}</ul>
+            ),
+            ol: ({ children }) => (
+              <ol className="mb-2 list-decimal space-y-1 pl-5">{children}</ol>
+            ),
+            li: ({ children }) => <li>{children}</li>,
+            strong: ({ children }) => (
+              <strong className="font-semibold">{children}</strong>
+            ),
+            code: ({ children, className }) => {
+              const isBlock = className?.includes("language-");
+
+              return isBlock ? (
+                <code className="font-mono text-xs">{children}</code>
+              ) : (
+                <code className="rounded bg-surface-secondary px-1 py-0.5 font-mono text-xs">
+                  {children}
+                </code>
+              );
+            },
+            pre: ({ children }) => (
+              <pre className="my-3 overflow-x-auto rounded-lg bg-surface-secondary p-3">
+                {children}
+              </pre>
+            ),
+            blockquote: ({ children }) => (
+              <blockquote className="my-2 border-l-2 border-brand pl-3 text-muted">
+                {children}
+              </blockquote>
+            ),
+            table: ({ children }) => (
+              <div className="my-3 overflow-x-auto">
+                <table className="w-full border-collapse text-xs">
+                  {children}
+                </table>
+              </div>
+            ),
+            th: ({ children }) => (
+              <th className="border border-border px-2 py-1.5 text-left font-semibold">
+                {children}
+              </th>
+            ),
+            td: ({ children }) => (
+              <td className="border border-border px-2 py-1.5">
+                {children}
+              </td>
+            ),
+          }}
+        >
+          {message.content}
+        </ReactMarkdown>
+      </div>
+
+      {message.sources?.length > 0 && (
+        <div className="mt-3 rounded-xl border border-border bg-surface p-3">
+          <p className="mb-2 flex items-center gap-2 text-[11px] font-semibold text-foreground">
+            <FiFileText size={13} />
+            Retrieved sources
+          </p>
+
+          <div className="space-y-2">
+            {message.sources.map((source, index) => (
+              <div
+                key={source.chunk_id || source.document_id || index}
+                className="rounded-lg border border-border bg-app p-2.5"
+              >
+                <p className="text-[11px] font-semibold text-foreground">
+                  {source.document_title || source.title || "Course document"}
+                </p>
+
+                {source.page_number != null && (
+                  <p className="mt-1 text-[10px] text-brand-hover">
+                    Page {source.page_number}
+                  </p>
+                )}
+
+                {source.content && (
+                  <p className="mt-1.5 text-[11px] leading-5 text-muted">
+                    {source.content}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={copyMessage}
+        className="mt-2 flex items-center gap-1.5 text-[10px] text-muted transition hover:text-brand-hover"
+      >
+        {copied ? <FiCheck size={12} /> : <FiCopy size={12} />}
+        {copied ? "Copied" : "Copy response"}
+      </button>
+    </div>
+  );
+}
+
 export default function TopicAITutor({
-  topicTitle = "Two Pointer Technique",
+  topicTitle = "Current topic",
   onSendMessage,
 }) {
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState([]);
   const [isThinking, setIsThinking] = useState(false);
+  const [chatError, setChatError] = useState("");
 
-  function sendMessage(message = input) {
+  async function sendMessage(message = input) {
     const text = message.trim();
 
     if (!text || isThinking) return;
+
+    if (typeof onSendMessage !== "function") {
+      setChatError("The AI Tutor is not configured.");
+      return;
+    }
+
+    const conversationHistory = messages
+      .slice(-6)
+      .map(({ role, content }) => ({
+        role,
+        content,
+      }));
 
     const userMessage = {
       id: `${Date.now()}-user`,
@@ -37,60 +195,41 @@ export default function TopicAITutor({
 
     setMessages((current) => [...current, userMessage]);
     setInput("");
-
-    if (onSendMessage) {
-      setIsThinking(true);
-
-      Promise.resolve(onSendMessage(text))
-        .then((reply) => {
-          setMessages((current) => [
-            ...current,
-            {
-              id: `${Date.now()}-assistant`,
-              role: "assistant",
-              content:
-                typeof reply === "string"
-                  ? reply
-                  : "I couldn't generate a response. Please try again.",
-            },
-          ]);
-        })
-        .catch(() => {
-          setMessages((current) => [
-            ...current,
-            {
-              id: `${Date.now()}-assistant`,
-              role: "assistant",
-              content:
-                "Sorry, I couldn't process that request. Please try again.",
-            },
-          ]);
-        })
-        .finally(() => setIsThinking(false));
-
-      return;
-    }
-
-    // Temporary demo response until the AI service is connected.
+    setChatError("");
     setIsThinking(true);
 
-    setTimeout(() => {
+    try {
+      const reply = await onSendMessage(text, conversationHistory);
+
+      const content =
+        typeof reply === "string"
+          ? reply
+          : reply?.content || reply?.answer;
+
+      if (typeof content !== "string" || !content.trim()) {
+        throw new Error("The AI Tutor returned an unexpected response.");
+      }
+
       setMessages((current) => [
         ...current,
         {
           id: `${Date.now()}-assistant`,
           role: "assistant",
-          content: `Let's explore "${topicTitle}" step by step. This is a demo response; the real AI Tutor will provide topic-specific explanations once the AI service is connected.`,
+          content,
+          sources: Array.isArray(reply?.sources) ? reply.sources : [],
         },
       ]);
+    } catch (error) {
+      setChatError(getErrorMessage(error));
+    } finally {
       setIsThinking(false);
-    }, 500);
+    }
   }
 
   function startNewChat() {
     setMessages([]);
     setInput("");
-    setIsThinking(false);
+    setChatError("");
   }
 
   return (
@@ -105,9 +244,10 @@ export default function TopicAITutor({
             <h2 className="font-heading font-bold text-foreground">
               AI Tutor
             </h2>
+
             <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
               <span className="size-2 rounded-full bg-success" />
-              Demo mode
+              Topic-aware assistant
             </p>
           </div>
         </div>
@@ -115,7 +255,8 @@ export default function TopicAITutor({
         <button
           type="button"
           onClick={startNewChat}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-xs font-semibold text-foreground transition hover:bg-brand-wash"
+          disabled={isThinking}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-xs font-semibold text-foreground transition hover:bg-brand-wash disabled:opacity-50"
         >
           <FiPlus size={14} />
           New chat
@@ -138,8 +279,8 @@ export default function TopicAITutor({
                 <span className="font-medium text-foreground">
                   {topicTitle}
                 </span>
-                . I can help explain concepts, explore examples, and guide
-                your problem-solving process.
+                . I'll use your course and topic context to help explain
+                concepts, explore examples, and guide your problem-solving.
               </p>
             </div>
 
@@ -153,7 +294,8 @@ export default function TopicAITutor({
                   key={prompt}
                   type="button"
                   onClick={() => sendMessage(prompt)}
-                  className="max-w-full rounded-full border border-border px-3 py-2 text-left text-xs leading-5 text-brand-hover transition hover:border-brand hover:bg-brand-wash"
+                  disabled={isThinking}
+                  className="max-w-full rounded-full border border-border px-3 py-2 text-left text-xs leading-5 text-brand-hover transition hover:border-brand hover:bg-brand-wash disabled:opacity-50"
                 >
                   <FiMessageCircle className="mr-1.5 inline" size={13} />
                   {prompt}
@@ -170,13 +312,19 @@ export default function TopicAITutor({
               }`}
             >
               <div
-                className={`max-w-[90%] rounded-xl px-3.5 py-3 text-sm leading-6 ${
+                className={`min-w-0 max-w-[95%] rounded-xl px-3.5 py-3 ${
                   message.role === "user"
                     ? "bg-brand text-white"
                     : "bg-app text-foreground"
                 }`}
               >
-                {message.content}
+                {message.role === "user" ? (
+                  <p className="whitespace-pre-wrap text-sm leading-6">
+                    {message.content}
+                  </p>
+                ) : (
+                  <MessageContent message={message} />
+                )}
               </div>
             </div>
           ))
@@ -191,6 +339,12 @@ export default function TopicAITutor({
             Preparing a response...
           </div>
         )}
+
+        {chatError && (
+          <div className="rounded-lg border border-error/20 bg-error/5 p-3">
+            <p className="text-xs leading-5 text-error">{chatError}</p>
+          </div>
+        )}
       </div>
 
       <form
@@ -200,7 +354,7 @@ export default function TopicAITutor({
         }}
         className="border-t border-border p-3"
       >
-        <div className="flex items-end gap-2 rounded-xl border border-border bg-app p-2 focus-within:border-brand">
+        <div className="flex items-end gap-2 rounded-xl border border-border bg-app p-2 transition focus-within:border-brand">
           <textarea
             value={input}
             onChange={(event) => setInput(event.target.value)}
@@ -211,9 +365,10 @@ export default function TopicAITutor({
               }
             }}
             rows={1}
+            disabled={isThinking}
             placeholder={`Ask about ${topicTitle}...`}
             aria-label="Ask the AI Tutor a question"
-            className="max-h-24 min-h-9 flex-1 resize-y bg-transparent px-1 py-2 text-sm text-foreground outline-none placeholder:text-muted"
+            className="max-h-24 min-h-9 flex-1 resize-y bg-transparent px-1 py-2 text-sm text-foreground outline-none placeholder:text-muted disabled:opacity-60"
           />
 
           <button
@@ -227,7 +382,7 @@ export default function TopicAITutor({
         </div>
 
         <p className="mt-2 text-center text-[10px] text-muted">
-          Demo responses are illustrative, not AI-generated.
+          Responses use your selected course and topic context.
         </p>
       </form>
     </section>

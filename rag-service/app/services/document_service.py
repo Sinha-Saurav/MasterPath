@@ -308,10 +308,11 @@ def create_document(
 
 
 
+
 def list_student_documents(student_id, course_id=None, limit=20, offset=0):
     try:
         student_id = str(UUID(student_id))
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, AttributeError):
         raise ValueError("Invalid student ID.")
 
     if limit < 1 or limit > 100:
@@ -320,6 +321,10 @@ def list_student_documents(student_id, course_id=None, limit=20, offset=0):
     if offset < 0:
         raise ValueError("Offset cannot be negative.")
 
+    if course_id is not None:
+        if not isinstance(course_id, int) or course_id <= 0:
+            raise ValueError("Invalid course ID.")
+
     query = (
         get_supabase_client()
         .table("rag_documents")
@@ -327,13 +332,13 @@ def list_student_documents(student_id, course_id=None, limit=20, offset=0):
             "id, course_id, title, file_name, file_size_bytes, "
             "visibility, status, page_count, error_message, created_at"
         )
-        .eq("uploaded_by", student_id)
-        .eq("visibility", "private")
+        # Include global documents and this student's private documents only.
+        .or_(
+            f"visibility.eq.global,and(visibility.eq.private,uploaded_by.eq.{student_id})"
+        )
     )
 
     if course_id is not None:
-        if not isinstance(course_id, int) or course_id <= 0:
-            raise ValueError("Invalid course ID.")
         query = query.eq("course_id", course_id)
 
     response = (
@@ -344,6 +349,7 @@ def list_student_documents(student_id, course_id=None, limit=20, offset=0):
     )
 
     return response.data or []
+
 
 
 def get_student_document_for_retry(document_id, student_id):
@@ -375,3 +381,62 @@ def get_student_document_for_retry(document_id, student_id):
         )
 
     return document
+
+
+
+def delete_global_document(document_id: str):
+    """
+    Delete a global document, its original PDF, and its
+    associated chunks.
+
+    Administrator authorization must be enforced by Express.
+    """
+
+    try:
+        document_id = str(UUID(document_id))
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError("Invalid document ID.")
+
+    client = get_supabase_client()
+
+    response = (
+        client
+        .table("rag_documents")
+        .select("id, storage_path, status, visibility")
+        .eq("id", document_id)
+        .eq("visibility", "global")
+        .is_("uploaded_by", "null")
+        .limit(1)
+        .execute()
+    )
+
+    if not response.data:
+        return False
+
+    document = response.data[0]
+
+    if document["status"] == "processing":
+        raise ValueError(
+            "Cannot delete a document while it is processing."
+        )
+
+    # Delete original PDF first.
+    delete_pdf(document["storage_path"])
+
+    # Database deletion cascades to associated chunks.
+    delete_response = (
+        client
+        .table("rag_documents")
+        .delete()
+        .eq("id", document_id)
+        .eq("visibility", "global")
+        .is_("uploaded_by", "null")
+        .execute()
+    )
+
+    if not delete_response.data:
+        raise RuntimeError(
+            "PDF was deleted, but the document record could not be deleted."
+        )
+
+    return True

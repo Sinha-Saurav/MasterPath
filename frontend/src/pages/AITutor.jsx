@@ -12,9 +12,12 @@ import {
   FiX,
   FiFileText,
 } from "react-icons/fi";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 import { HiMiniSparkles } from "react-icons/hi2";
 import api from "../services/api";
+import DocumentLibrary from "../components/DocumentLibrary";
 
 // --------------------------------------------------
 // Helpers
@@ -45,9 +48,8 @@ function getErrorMessage(error, fallback) {
 function TutorAvatar({ small = false }) {
   return (
     <div
-      className={`flex shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand-hover ${
-        small ? "h-8 w-8" : "h-9 w-9"
-      }`}
+      className={`flex shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand-hover ${small ? "h-8 w-8" : "h-9 w-9"
+        }`}
     >
       <HiMiniSparkles size={small ? 16 : 19} />
     </div>
@@ -73,36 +75,74 @@ function MessageContent({ message }) {
 
   return (
     <div className="group min-w-0">
-      <div className="whitespace-pre-wrap text-sm leading-7 text-foreground">
-        {message.content
-          .split(/(\*\*.*?\*\*|```[\s\S]*?```)/g)
-          .map((part, index) => {
-            if (part.startsWith("**") && part.endsWith("**")) {
-              return (
-                <strong key={index} className="font-bold">
-                  {part.slice(2, -2)}
-                </strong>
+
+      <div className="text-sm leading-7 text-foreground">
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={{
+            h1: ({ children }) => (
+              <h1 className="text-xl font-bold mt-5 mb-3">{children}</h1>
+            ),
+            h2: ({ children }) => (
+              <h2 className="text-lg font-semibold mt-5 mb-2">{children}</h2>
+            ),
+            h3: ({ children }) => (
+              <h3 className="text-base font-semibold mt-4 mb-2">{children}</h3>
+            ),
+            p: ({ children }) => (
+              <p className="mb-3 last:mb-0">{children}</p>
+            ),
+            ul: ({ children }) => (
+              <ul className="list-disc pl-6 mb-3 space-y-1">{children}</ul>
+            ),
+            ol: ({ children }) => (
+              <ol className="list-decimal pl-6 mb-3 space-y-1">{children}</ol>
+            ),
+            li: ({ children }) => <li className="pl-1">{children}</li>,
+            strong: ({ children }) => (
+              <strong className="font-semibold text-foreground">{children}</strong>
+            ),
+            code: ({ children, className }) => {
+              const isBlock = className?.includes("language-");
+
+              return isBlock ? (
+                <code className="block font-mono text-xs">{children}</code>
+              ) : (
+                <code className="rounded bg-surface-secondary px-1.5 py-0.5 text-xs font-mono">
+                  {children}
+                </code>
               );
-            }
-
-            if (part.startsWith("```")) {
-              const code = part
-                .replace(/^```[a-z]*\n?/i, "")
-                .replace(/```$/, "");
-
-              return (
-                <pre
-                  key={index}
-                  className="my-3 overflow-x-auto rounded-xl bg-app p-4 text-xs leading-6 text-foreground"
-                >
-                  <code>{code}</code>
-                </pre>
-              );
-            }
-
-            return <span key={index}>{part}</span>;
-          })}
+            },
+            pre: ({ children }) => (
+              <pre className="overflow-x-auto rounded-xl bg-surface-secondary p-4 my-3">
+                {children}
+              </pre>
+            ),
+            blockquote: ({ children }) => (
+              <blockquote className="border-l-2 border-primary pl-4 my-3 text-muted-foreground">
+                {children}
+              </blockquote>
+            ),
+            table: ({ children }) => (
+              <div className="overflow-x-auto my-4">
+                <table className="w-full border-collapse text-sm">{children}</table>
+              </div>
+            ),
+            th: ({ children }) => (
+              <th className="border border-border px-3 py-2 text-left font-semibold">
+                {children}
+              </th>
+            ),
+            td: ({ children }) => (
+              <td className="border border-border px-3 py-2">{children}</td>
+            ),
+            hr: () => <hr className="my-4 border-border" />,
+          }}
+        >
+          {message.content}
+        </ReactMarkdown>
       </div>
+
 
       {message.sources?.length > 0 && (
         <div className="mt-4 rounded-xl border border-border bg-app p-3">
@@ -118,7 +158,7 @@ function MessageContent({ message }) {
                 className="rounded-lg border border-border bg-surface p-3"
               >
                 <p className="text-xs font-semibold text-foreground">
-                  {source.title || "Course document"}
+                  {source.document_title || source.title || "Course document"}
                 </p>
 
                 {source.page_number != null && (
@@ -160,6 +200,7 @@ export default function AITutor() {
   // Course and topic state
   const [courses, setCourses] = useState([]);
   const [topics, setTopics] = useState([]);
+  const [activeView, setActiveView] = useState("chat");
 
   const [selectedCourse, setSelectedCourse] = useState("");
   const [selectedTopic, setSelectedTopic] = useState("");
@@ -306,12 +347,28 @@ export default function AITutor() {
   // Send message to AI Tutor
   // --------------------------------------------------
 
+
   async function handleSend(event) {
     event?.preventDefault();
 
     const question = input.trim();
 
     if (!question || isTyping) return;
+
+    // Current backend requires a selected course.
+    if (!selectedCourse) {
+      setChatError("Please select a course before asking a question.");
+      return;
+    }
+
+    // Capture the previous conversation before adding
+    // the current user message.
+    const conversationHistory = messages
+      .slice(-6)
+      .map(({ role, content }) => ({
+        role,
+        content,
+      }));
 
     const userMessage = createMessage("user", question);
 
@@ -328,14 +385,12 @@ export default function AITutor() {
       const response = await api.post("/ai-tutor/query", {
         question,
         context: {
-          course_id: selectedCourse
-            ? Number(selectedCourse)
-            : null,
-
+          course_id: Number(selectedCourse),
           topic_id: selectedTopic
             ? Number(selectedTopic)
             : null,
         },
+        conversation_history: conversationHistory,
       });
 
       const result = response.data;
@@ -373,6 +428,7 @@ export default function AITutor() {
       setIsTyping(false);
     }
   }
+
 
   // --------------------------------------------------
   // Input handling
@@ -420,9 +476,8 @@ export default function AITutor() {
       {/* Sidebar */}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-[280px] flex-col border-r border-border bg-surface p-4 transition-transform lg:relative lg:inset-auto lg:z-auto lg:flex lg:translate-x-0 lg:rounded-panel lg:border ${
-          sidebarOpen ? "translate-x-0" : "-translate-x-full"
-        }`}
+        className={`fixed inset-y-0 left-0 z-40 flex w-[280px] flex-col border-r border-border bg-surface p-4 transition-transform lg:relative lg:inset-auto lg:z-auto lg:flex lg:translate-x-0 lg:rounded-panel lg:border ${sidebarOpen ? "translate-x-0" : "-translate-x-full"
+          }`}
       >
         <div className="mb-5 flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -519,20 +574,46 @@ export default function AITutor() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowContext((prev) => !prev)}
-            className="flex h-9 items-center gap-2 rounded-xl border border-border px-3 text-xs font-semibold text-foreground hover:border-brand"
-          >
-            Context
+          <div className="flex items-center gap-2">
+            <div className="flex items-center rounded-xl border border-border bg-app p-1">
+              <button
+                type="button"
+                onClick={() => setActiveView("chat")}
+                className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${activeView === "chat"
+                  ? "bg-brand text-white shadow-sm"
+                  : "text-muted hover:text-foreground"
+                  }`}
+              >
+                Chat
+              </button>
 
-            <FiChevronDown
-              size={14}
-              className={`transition ${
-                showContext ? "rotate-180" : ""
-              }`}
-            />
-          </button>
+              <button
+                type="button"
+                onClick={() => setActiveView("documents")}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${activeView === "documents"
+                  ? "bg-brand text-white shadow-sm"
+                  : "text-muted hover:text-foreground"
+                  }`}
+              >
+                <FiFileText size={13} />
+                My Documents
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowContext((prev) => !prev)}
+              className="flex h-9 items-center gap-2 rounded-xl border border-border px-3 text-xs font-semibold text-foreground hover:border-brand"
+            >
+              Context
+
+              <FiChevronDown
+                size={14}
+                className={`transition ${showContext ? "rotate-180" : ""
+                  }`}
+              />
+            </button>
+          </div>
         </header>
 
         {/* Course and topic context */}
@@ -617,95 +698,94 @@ export default function AITutor() {
 
         {/* Messages */}
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        {/* Main content */}
 
-          {!hasMessages ? (
-            <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center px-5 py-8 sm:px-8">
+        {activeView === "documents" ? (
+          <DocumentLibrary selectedCourse={selectedCourse} />
+        ) : (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {!hasMessages ? (
+              <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center px-5 py-8 sm:px-8">
 
-              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-soft text-brand-hover">
-                <HiMiniSparkles size={27} />
-              </div>
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-soft text-brand-hover">
+                  <HiMiniSparkles size={27} />
+                </div>
 
-              <h2 className="mt-5 text-center font-heading text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-                What would you like to learn?
-              </h2>
+                <h2 className="mt-5 text-center font-heading text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+                  What would you like to learn?
+                </h2>
 
-              <p className="mx-auto mt-3 max-w-md text-center text-sm leading-6 text-muted">
-                Ask questions, understand difficult concepts, and get help
-                with your coursework.
-              </p>
+                <p className="mx-auto mt-3 max-w-md text-center text-sm leading-6 text-muted">
+                  Ask questions, understand difficult concepts, and get help
+                  with your coursework.
+                </p>
 
-              <div className="mx-auto mt-8 w-full max-w-md rounded-2xl border border-border bg-app p-4">
-                <div className="flex items-center gap-2">
-                  <FiBookOpen
-                    size={17}
-                    className="text-brand-hover"
-                  />
+                <div className="mx-auto mt-8 w-full max-w-md rounded-2xl border border-border bg-app p-4">
+                  <div className="flex items-center gap-2">
+                    <FiBookOpen size={17} className="text-brand-hover" />
 
-                  <p className="text-xs font-semibold text-foreground">
-                    Personalised learning
+                    <p className="text-xs font-semibold text-foreground">
+                      Personalised learning
+                    </p>
+                  </div>
+
+                  <p className="mt-2 text-xs leading-5 text-muted">
+                    Select a course to give the AI Tutor relevant learning context
+                    and receive more personalized explanations.
                   </p>
                 </div>
-
-                <p className="mt-2 text-xs leading-5 text-muted">
-                  Select a course or topic above to give the AI Tutor
-                  additional learning context. You can also ask general
-                  questions without selecting either.
-                </p>
               </div>
-            </div>
-          ) : (
-            <div className="mx-auto w-full max-w-3xl space-y-7 px-4 py-6 sm:px-8 sm:py-8">
+            ) : (
+              <div className="mx-auto w-full max-w-3xl space-y-7 px-4 py-6 sm:px-8 sm:py-8">
 
-              {messages.map((message) => (
-                <div
-                  key={message.id}
-                  className={`flex gap-3 ${
-                    message.role === "user" ? "justify-end" : ""
-                  }`}
-                >
-                  {message.role === "assistant" && (
-                    <TutorAvatar small />
-                  )}
-
+                {messages.map((message) => (
                   <div
-                    className={`min-w-0 max-w-[88%] ${
-                      message.role === "user"
+                    key={message.id}
+                    className={`flex gap-3 ${message.role === "user" ? "justify-end" : ""
+                      }`}
+                  >
+                    {message.role === "assistant" && (
+                      <TutorAvatar small />
+                    )}
+
+                    <div
+                      className={`min-w-0 max-w-[88%] ${message.role === "user"
                         ? "rounded-2xl rounded-br-sm bg-brand px-4 py-3 text-white"
                         : "flex-1 pt-1"
-                    }`}
-                  >
-                    {message.role === "user" ? (
-                      <p className="whitespace-pre-wrap text-sm leading-6">
-                        {message.content}
-                      </p>
-                    ) : (
-                      <MessageContent message={message} />
-                    )}
+                        }`}
+                    >
+                      {message.role === "user" ? (
+                        <p className="whitespace-pre-wrap text-sm leading-6">
+                          {message.content}
+                        </p>
+                      ) : (
+                        <MessageContent message={message} />
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
 
-              {isTyping && (
-                <div className="flex items-center gap-3">
-                  <TutorAvatar small />
+                {isTyping && (
+                  <div className="flex items-center gap-3">
+                    <TutorAvatar small />
 
-                  <div className="flex items-center gap-1 rounded-xl bg-app px-4 py-3">
-                    <span className="h-2 w-2 animate-bounce rounded-full bg-brand [animation-delay:-0.2s]" />
-                    <span className="h-2 w-2 animate-bounce rounded-full bg-brand [animation-delay:-0.1s]" />
-                    <span className="h-2 w-2 animate-bounce rounded-full bg-brand" />
+                    <div className="flex items-center gap-1 rounded-xl bg-app px-4 py-3">
+                      <span className="h-2 w-2 animate-bounce rounded-full bg-brand [animation-delay:-0.2s]" />
+                      <span className="h-2 w-2 animate-bounce rounded-full bg-brand [animation-delay:-0.1s]" />
+                      <span className="h-2 w-2 animate-bounce rounded-full bg-brand" />
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              <div ref={messagesEndRef} />
-            </div>
-          )}
-        </div>
+                <div ref={messagesEndRef} />
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Chat error */}
 
-        {chatError && (
+        {activeView === "chat" && chatError && chatError && (
           <div className="border-t border-border bg-error/5 px-4 py-2">
             <p className="mx-auto max-w-3xl text-xs text-error">
               {chatError}
@@ -714,45 +794,47 @@ export default function AITutor() {
         )}
 
         {/* Composer */}
+        {activeView === "chat" && (
 
-        <div className="border-t border-border bg-surface p-3 sm:p-5">
-          <div className="mx-auto max-w-3xl">
+          <div className="border-t border-border bg-surface p-3 sm:p-5">
+            <div className="mx-auto max-w-3xl">
 
-            <form
-              onSubmit={handleSend}
-              className="rounded-2xl border border-border bg-app p-3 transition focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/10"
-            >
-              <textarea
-                ref={textareaRef}
-                value={input}
-                onChange={handleInputChange}
-                onKeyDown={handleKeyDown}
-                rows={1}
-                disabled={isTyping}
-                placeholder="Ask anything about your studies..."
-                className="max-h-[140px] min-h-[42px] w-full resize-none bg-transparent px-1 py-2 text-sm text-foreground outline-none placeholder:text-muted disabled:opacity-60"
-              />
+              <form
+                onSubmit={handleSend}
+                className="rounded-2xl border border-border bg-app p-3 transition focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/10"
+              >
+                <textarea
+                  ref={textareaRef}
+                  value={input}
+                  onChange={handleInputChange}
+                  onKeyDown={handleKeyDown}
+                  rows={1}
+                  disabled={isTyping}
+                  placeholder="Ask anything about your studies..."
+                  className="max-h-[140px] min-h-[42px] w-full resize-none bg-transparent px-1 py-2 text-sm text-foreground outline-none placeholder:text-muted disabled:opacity-60"
+                />
 
-              <div className="mt-2 flex items-center justify-between">
-                <span className="hidden text-[10px] text-muted sm:inline">
-                  Enter to send · Shift + Enter for new line
-                </span>
+                <div className="mt-2 flex items-center justify-between">
+                  <span className="hidden text-[10px] text-muted sm:inline">
+                    Enter to send · Shift + Enter for new line
+                  </span>
 
-                <button
-                  type="submit"
-                  disabled={!input.trim() || isTyping}
-                  className="ml-auto flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-white transition hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <FiSend size={16} />
-                </button>
-              </div>
-            </form>
+                  <button
+                    type="submit"
+                    disabled={!input.trim() || isTyping}
+                    className="ml-auto flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-white transition hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <FiSend size={16} />
+                  </button>
+                </div>
+              </form>
 
-            <p className="mt-2 text-center text-[10px] text-muted">
-              AI responses may contain mistakes. Verify important information.
-            </p>
+              <p className="mt-2 text-center text-[10px] text-muted">
+                AI responses may contain mistakes. Verify important information.
+              </p>
+            </div>
           </div>
-        </div>
+        )}
       </main>
     </div>
   );

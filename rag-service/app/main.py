@@ -6,6 +6,8 @@ from app.services.embedding_batcher import iter_embedding_batches
 from app.services.embedding_service import EMBEDDING_DIMENSIONS
 from app.services.supabase_client import get_supabase_client
 from app.api.documents import router as documents_router
+from app.api.tutor import router as tutor_router
+
 
 
 app = FastAPI(
@@ -14,6 +16,7 @@ app = FastAPI(
     version="1.0.0"
 )
 app.include_router(documents_router)
+app.include_router(tutor_router)
 
 
 @app.get("/health")

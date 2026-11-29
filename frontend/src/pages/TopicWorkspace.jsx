@@ -199,6 +199,29 @@ export default function TopicWorkspace() {
     );
   }
 
+  async function handleTopicTutorMessage(question, conversationHistory) {
+    const { data } = await api.post("/ai-tutor/query", {
+      question,
+      context: {
+        course_id: numericCourseId,
+        topic_id: numericTopicId,
+      },
+      conversation_history: conversationHistory,
+    });
+
+    const answer = data?.answer || data?.response || data?.message;
+
+    if (typeof answer !== "string" || !answer.trim()) {
+      throw new Error("The AI Tutor returned an unexpected response.");
+    }
+
+    return {
+      content: answer,
+      sources: Array.isArray(data.sources) ? data.sources : [],
+    };
+  }
+
+
   if (!validIds) {
     return (
       <ErrorState
@@ -263,11 +286,10 @@ export default function TopicWorkspace() {
             type="button"
             onClick={() => setActiveTab(id)}
             aria-pressed={activeTab === id}
-            className={`flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm font-medium transition ${
-              activeTab === id
-                ? "bg-brand-soft text-brand-hover"
-                : "text-muted hover:bg-app hover:text-foreground"
-            }`}
+            className={`flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm font-medium transition ${activeTab === id
+              ? "bg-brand-soft text-brand-hover"
+              : "text-muted hover:bg-app hover:text-foreground"
+              }`}
           >
             <Icon size={17} />
             {label}
@@ -322,7 +344,11 @@ export default function TopicWorkspace() {
             </div>
           </section>
 
-          <TopicAITutor topicTitle={currentTopic.title} />
+          <TopicAITutor
+            key={`${numericCourseId}-${numericTopicId}`}
+            topicTitle={currentTopic.title}
+            onSendMessage={handleTopicTutorMessage}
+          />
         </aside>
       </div>
     </div>
