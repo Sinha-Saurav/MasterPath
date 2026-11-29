@@ -4,17 +4,19 @@ import { createClient } from "@supabase/supabase-js";
 
 const isProduction = process.env.NODE_ENV === "production";
 
+const cookieSameSite = isProduction ? "none" : "lax";
+
 const accessCookieOptions = {
   httpOnly: true,
   secure: isProduction,
-  sameSite: "lax",
+  sameSite: cookieSameSite,
   path: "/",
 };
 
 const refreshCookieOptions = {
   httpOnly: true,
   secure: isProduction,
-  sameSite: "lax",
+  sameSite: cookieSameSite,
   path: "/api/auth/refresh",
 };
 
