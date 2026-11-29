@@ -9,7 +9,7 @@ import {
 import { useNavigate } from "react-router-dom";
 
 import api from "../services/api";
-import CoursesHero from "../components/courses/coursesHero";
+import CoursesHero from "../components/courses/CoursesHero";
 import CourseCard from "../components/courses/CourseCard";
 
 export default function Courses() {
