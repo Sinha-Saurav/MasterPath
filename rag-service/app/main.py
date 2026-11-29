@@ -1,5 +1,7 @@
 from fastapi import FastAPI, UploadFile, File, HTTPException
+import os
 
+from fastapi import APIRouter, FastAPI, UploadFile, File, HTTPException
 from app.services.pdf_processor import extract_pdf_text
 from app.utils.chunker import create_chunks
 from app.services.embedding_batcher import iter_embedding_batches
@@ -15,6 +17,8 @@ app = FastAPI(
     description="Course-aware AI learning assistant",
     version="1.0.0"
 )
+
+dev_router = APIRouter()
 app.include_router(documents_router)
 app.include_router(tutor_router)
 
@@ -27,7 +31,7 @@ async def health_check():
     }
 
 
-@app.post("/dev/process-pdf")
+@dev_router.post("/dev/process-pdf")
 async def process_pdf(file: UploadFile = File(...)):
 
     if file.content_type != "application/pdf":
@@ -74,7 +78,7 @@ async def process_pdf(file: UploadFile = File(...)):
         )
 
 
-@app.post("/dev/embed-test")
+@dev_router.post("/dev/embed-test")
 async def embed_test(file: UploadFile = File(...)):
 
     if file.content_type != "application/pdf":
@@ -135,7 +139,7 @@ async def embed_test(file: UploadFile = File(...)):
         )
 
 
-@app.get("/dev/supabase-test")
+@dev_router.get("/dev/supabase-test")
 def supabase_test():
     try:
         supabase = get_supabase_client()
@@ -159,3 +163,7 @@ def supabase_test():
             "success": False,
             "error": str(error)
         }
+
+
+if os.getenv("ENABLE_DEV_ENDPOINTS", "false").lower() == "true":
+    app.include_router(dev_router)
