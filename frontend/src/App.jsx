@@ -14,6 +14,7 @@ import Progress from "./pages/Progress";
 import AITutor from "./pages/AITutor";
 import Profile from "./pages/Profile";
 import ExploreCourses from "./pages/ExploreCourses";
+import LandingPage from "./pages/LandingPage";  
 
 import { Login } from "./pages/AuthPages/Login";
 import { Signup } from "./pages/AuthPages/Signup";
@@ -55,10 +56,7 @@ export default function App() {
       </Route>
 
       {/* Default route */}
-      <Route
-        path="/"
-        element={<Navigate to="/dashboard" replace />}
-      />
+      <Route path="/" element={<LandingPage />} />
 
       {/* Unknown routes */}
       <Route
