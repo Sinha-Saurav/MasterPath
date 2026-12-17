@@ -9,13 +9,6 @@ The platform combines student performance tracking with AI-driven learning assis
 🌐 **Live Demo:** https://master-path.vercel.app
 
 ---
-## 🎬 Project Demo
-
-Get a quick look at MasterPath in action!
-
-<p align="center">
-  <img src="assets/masterpath-demo.gif" alt="MasterPath Demo" width="100%"/>
-</p>
 
 ## ✨ Key Features
 
